@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Bounce Tales</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0a0a1a;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    font-family: 'Segoe UI', sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  #gameWrapper {
+    position: relative;
+    width: 480px;
+    max-width: 100vw;
+  }
+  #hud {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    background: #111130;
+    border-radius: 12px 12px 0 0;
+    border: 2px solid #3344cc;
+    border-bottom: none;
+  }
+  #hud span {
+    color: #aabbff;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 1px;
+  }
+  #livesDisplay { color: #ff4466 !important; font-size: 16px !important; }
+  canvas {
+    display: block;
+    border: 2px solid #3344cc;
+    border-top: none;
+    border-radius: 0 0 12px 12px;
+    background: #090920;
+  }
+  #overlay {
+    position: absolute;
+    top: 36px;
+    left: 0; right: 0; bottom: 0;
+    background: rgba(5,5,20,0.93);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0 0 12px 12px;
+    z-index: 10;
+  }
+  #overlay h1 {
+    font-size: 38px;
+    font-weight: 900;
+    background: linear-gradient(135deg, #66aaff, #cc44ff);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    text-align: center;
+    line-height: 1.1;
+    margin-bottom: 10px;
+    letter-spacing: 2px;
+  }
+  #overlay .sub {
+    color: #8899cc;
+    font-size: 13px;
+    margin-bottom: 28px;
+    text-align: center;
+    letter-spacing: 1px;
+  }
+  #overlay .btn {
+    background: linear-gradient(135deg, #3355ff, #8833ff);
+    color: #fff;
+    border: none;
+    padding: 14px 48px;
+    border-radius: 50px;
+    font-size: 18px;
+    font-weight: 700;
+    cursor: pointer;
+    letter-spacing: 2px;
+    box-shadow: 0 4px 24px #3344cc88;
+    transition: transform .1s, box-shadow .1s;
+  }
+  #overlay .btn:active { transform: scale(0.96); box-shadow: 0 2px 10px #3344cc44; }
+  #overlay .levelInfo {
+    color: #cc88ff;
+    font-size: 20px;
+    font-weight: 700;
+    margin-bottom: 6px;
+  }
+  #overlay .tip {
+    color: #556688;
+    font-size: 11px;
+    margin-top: 18px;
+    text-align: center;
+    max-width: 300px;
+    line-height: 1.6;
+  }
+  #mobileControls {
+    display: none;
+    margin-top: 8px;
+    gap: 12px;
+  }
+  .mBtn {
+    width: 64px; height: 64px;
+    background: rgba(51,85,255,0.25);
+    border: 2px solid #3355ff;
+    border-radius: 50%;
+    color: #aabbff;
+    font-size: 26px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+  }
+  #jumpBtn {
+    background: rgba(200,50,255,0.25);
+    border-color: #cc33ff;
+    font-size: 20px;
+  }
+  @media (max-width: 500px) {
+    #gameWrapper { width: 100vw; }
+    canvas { width: 100vw; height: calc(100vw * 560/480); }
+    #mobileControls { display: flex; }
+    body { justify-content: flex-start; padding-top: 10px; }
+  }
+</style>
+</head>
+<body>
+<div id="gameWrapper">
+  <div id="hud">
+    <span id="levelDisplay">LEVEL 1</span>
+    <span id="scoreDisplay">SCORE: 0</span>
+    <span id="livesDisplay">❤️❤️❤️</span>
+  </div>
+  <canvas id="gameCanvas" width="480" height="560"></canvas>
+  <div id="overlay">
+    <h1>BOUNCE<br>TALES</h1>
+    <div class="sub">⚡ EXTREME EDITION ⚡</div>
+    <div class="btn" id="startBtn" onclick="startGame()">PLAY</div>
+    <div class="tip">← → Arrow / A D to move &nbsp;|&nbsp; Space / W / ↑ to jump<br>Mobile: Use on-screen buttons below</div>
+  </div>
+</div>
+<div id="mobileControls">
+  <div class="mBtn" id="leftBtn">◀</div>
+  <div class="mBtn" id="jumpBtn" onclick="">JUMP</div>
+  <div class="mBtn" id="rightBtn">▶</div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const W = 480, H = 560;
+
+// ─── STATE ──────────────────────────────────────────────────────────────────
+let state = 'menu'; // menu | playing | dead | levelWin | gameWin
+let score = 0, lives = 3, currentLevel = 0;
+let keys = {};
+let mobileLeft = false, mobileRight = false, mobileJump = false;
+let jumpPressed = false;
+let animFrame;
+let particles = [];
+let levelStartTime = 0;
+
+// ─── PLAYER ─────────────────────────────────────────────────────────────────
+const GRAVITY = 0.52;
+const JUMP_FORCE = -13.5;
+const MOVE_SPEED = 4.2;
+let player = {};
+
+function resetPlayer(px, py) {
+  player = {
+    x: px, y: py,
+    w: 26, h: 26,
+    vx: 0, vy: 0,
+    onGround: false,
+    jumpCount: 0, // for double jump
+    coyoteTime: 0,
+    trail: [],
+    invincible: 0,
+    dead: false,
+    deathAnim: 0
+  };
+}
+
+// ─── LEVEL DEFINITIONS ───────────────────────────────────────────────────────
+// platform: {x,y,w,h, type:'normal'|'moving'|'crumble'|'spike'|'bouncy'|'ice'}
+// hazard: {x,y,w,h, type:'spike'|'laser'|'crusher', ...}
+// coin: {x,y, r:8, collected:false}
+// portal: {x,y,w,h}
+// enemy: {x,y,w,h, vx, patrolX1, patrolX2}
+
+const LEVELS = [
+  // ─── LEVEL 1 — The Gauntlet ────────────────────────────────────────────────
+  {
+    name: 'THE GAUNTLET',
+    bg: ['#050515','#0a0a30'],
+    gravity: 0.52,
+    playerStart: [40, 470],
+    platforms: [
+      {x:0,   y:520, w:100, h:16, t:'normal'},
+      {x:130, y:480, w:70,  h:12, t:'normal'},
+      {x:240, y:440, w:60,  h:12, t:'crumble'},
+      {x:330, y:400, w:50,  h:12, t:'normal'},
+      {x:220, y:350, w:55,  h:12, t:'moving', mx:60, ms:1.2},
+      {x:100, y:300, w:55,  h:12, t:'normal'},
+      {x:200, y:250, w:50,  h:12, t:'bouncy'},
+      {x:320, y:210, w:55,  h:12, t:'ice'},
+      {x:160, y:160, w:60,  h:12, t:'crumble'},
+      {x:50,  y:120, w:55,  h:12, t:'normal'},
+      {x:180, y:80,  w:55,  h:12, t:'normal'},
+      {x:340, y:50,  w:130, h:12, t:'normal'},
+    ],
+    spikes: [
+      {x:105,y:508},{x:115,y:508},
+      {x:205,y:428},{x:215,y:428},
+      {x:0,y:548,w:480,h:12,floor:true}
+    ],
+    enemies: [
+      {x:240,y:423,w:22,h:22,vx:1,p1:200,p2:290},
+      {x:100,y:283,w:22,h:22,vx:1.4,p1:60,p2:150},
+    ],
+    coins: [
+      {x:155,y:460},{x:255,y:420},{x:335,y:380},
+      {x:225,y:330},{x:205,y:225},{x:325,y:185},
+      {x:165,y:135},{x:55,y:95},{x:195,y:55},{x:360,y:25}
+    ],
+    portal: {x:390,y:0,w:50,h:50},
+    coinsNeeded: 6,
+    timeLimit: 0
+  },
+
+  // ─── LEVEL 2 — Laser Maze ─────────────────────────────────────────────────
+  {
+    name: 'LASER MAZE',
+    bg: ['#100510','#250030'],
+    gravity: 0.52,
+    playerStart: [30, 510],
+    platforms: [
+      {x:0,   y:540, w:80,  h:12, t:'normal'},
+      {x:120, y:500, w:55,  h:12, t:'ice'},
+      {x:230, y:460, w:50,  h:12, t:'normal'},
+      {x:350, y:420, w:55,  h:12, t:'crumble'},
+      {x:240, y:370, w:55,  h:12, t:'moving', mx:80, ms:1.8},
+      {x:90,  y:320, w:50,  h:12, t:'normal'},
+      {x:220, y:270, w:50,  h:12, t:'crumble'},
+      {x:360, y:230, w:55,  h:12, t:'bouncy'},
+      {x:200, y:175, w:50,  h:12, t:'ice'},
+      {x:60,  y:130, w:55,  h:12, t:'normal'},
+      {x:200, y:90,  w:50,  h:12, t:'crumble'},
+      {x:340, y:50,  w:130, h:12, t:'normal'},
+    ],
+    spikes:[{x:0,y:548,w:480,h:12,floor:true}],
+    lasers:[
+      {x:0, y:484, w:480, h:8, phase:0,   period:2200, onTime:1100, color:'#ff2244'},
+      {x:0, y:355, w:480, h:8, phase:1100,period:2200, onTime:1100, color:'#ff2244'},
+      {x:0, y:210, w:480, h:8, phase:550, period:1800, onTime:900,  color:'#ff2244'},
+    ],
+    enemies:[
+      {x:230,y:443,w:22,h:22,vx:1.3,p1:190,p2:280},
+      {x:90, y:303,w:22,h:22,vx:1.8,p1:50, p2:140},
+      {x:205,y:153,w:22,h:22,vx:1.5,p1:155,p2:250},
+    ],
+    coins:[
+      {x:30,y:515},{x:145,y:480},{x:255,y:440},
+      {x:370,y:400},{x:260,y:345},{x:110,y:295},
+      {x:240,y:245},{x:375,y:205},{x:215,y:150},
+      {x:65,y:105},{x:210,y:65},{x:360,y:25}
+    ],
+    portal:{x:390,y:0,w:50,h:50},
+    coinsNeeded:8,
+    timeLimit:0
+  },
+
+  // ─── LEVEL 3 — Crusher Cavern ─────────────────────────────────────────────
+  {
+    name: 'CRUSHER CAVERN',
+    bg: ['#150800','#2a1000'],
+    gravity: 0.54,
+    playerStart: [30, 510],
+    platforms: [
+      {x:0,   y:540, w:90,  h:12, t:'normal'},
+      {x:130, y:500, w:50,  h:12, t:'crumble'},
+      {x:240, y:455, w:50,  h:12, t:'moving', mx:70, ms:2.0},
+      {x:360, y:410, w:50,  h:12, t:'bouncy'},
+      {x:220, y:355, w:50,  h:12, t:'ice'},
+      {x:80,  y:300, w:55,  h:12, t:'crumble'},
+      {x:210, y:245, w:50,  h:12, t:'normal'},
+      {x:350, y:195, w:55,  h:12, t:'crumble'},
+      {x:190, y:145, w:55,  h:12, t:'moving', mx:90, ms:2.2},
+      {x:50,  y:100, w:55,  h:12, t:'normal'},
+      {x:200, y:60,  w:55,  h:12, t:'ice'},
+      {x:330, y:30,  w:140, h:12, t:'normal'},
+    ],
+    spikes:[{x:0,y:548,w:480,h:12,floor:true}],
+    crushers:[
+      {x:120,y0:20, y:20, w:45,h:22, speed:3.5, range:200, dir:1, rest:0},
+      {x:300,y0:20, y:20, w:45,h:22, speed:4.0, range:250, dir:1, rest:0},
+      {x:60, y0:20, y:20, w:45,h:22, speed:5.0, range:180, dir:1, rest:0},
+    ],
+    enemies:[
+      {x:240,y:438,w:22,h:22,vx:1.6,p1:195,p2:285},
+      {x:80, y:283,w:22,h:22,vx:2.0,p1:40, p2:130},
+      {x:210,y:228,w:22,h:22,vx:1.8,p1:165,p2:255},
+      {x:50, y:83, w:22,h:22,vx:2.2,p1:10, p2:100},
+    ],
+    coins:[
+      {x:35,y:515},{x:150,y:480},{x:265,y:430},
+      {x:380,y:385},{x:240,y:330},{x:100,y:275},
+      {x:230,y:220},{x:370,y:170},{x:220,y:120},
+      {x:65,y:75},{x:215,y:35},{x:360,y:10}
+    ],
+    portal:{x:385,y:-20,w:50,h:50},
+    coinsNeeded:9,
+    timeLimit:0
+  },
+
+  // ─── LEVEL 4 — Void Descent ───────────────────────────────────────────────
+  {
+    name: 'VOID DESCENT',
+    bg: ['#000010','#050025'],
+    gravity: 0.58,
+    playerStart: [30, 490],
+    platforms: [
+      {x:0,   y:520, w:80,  h:12, t:'normal'},
+      {x:120, y:475, w:45,  h:10, t:'crumble'},
+      {x:220, y:430, w:45,  h:10, t:'moving', mx:100, ms:2.5},
+      {x:350, y:385, w:45,  h:10, t:'bouncy'},
+      {x:190, y:335, w:45,  h:10, t:'ice'},
+      {x:60,  y:285, w:45,  h:10, t:'crumble'},
+      {x:200, y:235, w:45,  h:10, t:'moving', mx:120, ms:2.8},
+      {x:350, y:180, w:45,  h:10, t:'crumble'},
+      {x:180, y:130, w:45,  h:10, t:'bouncy'},
+      {x:50,  y:85,  w:50,  h:10, t:'ice'},
+      {x:200, y:50,  w:45,  h:10, t:'crumble'},
+      {x:340, y:20,  w:130, h:10, t:'normal'},
+    ],
+    spikes:[{x:0,y:548,w:480,h:12,floor:true}],
+    lasers:[
+      {x:0,y:460,w:480,h:8,phase:0,   period:1600,onTime:800, color:'#ff4400'},
+      {x:0,y:365,w:480,h:8,phase:800, period:1600,onTime:800, color:'#ff4400'},
+      {x:0,y:265,w:480,h:8,phase:400, period:1400,onTime:700, color:'#ff4400'},
+      {x:0,y:165,w:480,h:8,phase:200, period:1200,onTime:600, color:'#ff4400'},
+    ],
+    crushers:[
+      {x:115,y0:20,y:20,w:40,h:18,speed:5,range:220,dir:1,rest:0},
+      {x:290,y0:20,y:20,w:40,h:18,speed:6,range:180,dir:1,rest:0},
+    ],
+    enemies:[
+      {x:220,y:413,w:22,h:22,vx:2.0,p1:175,p2:260},
+      {x:60, y:268,w:22,h:22,vx:2.4,p1:15, p2:100},
+      {x:205,y:218,w:22,h:22,vx:2.2,p1:155,p2:240},
+      {x:355,y:163,w:22,h:22,vx:2.6,p1:310,p2:395},
+    ],
+    coins:[
+      {x:35,y:500},{x:140,y:455},{x:245,y:405},
+      {x:375,y:360},{x:210,y:310},{x:80,y:260},
+      {x:225,y:210},{x:375,y:155},{x:200,y:105},
+      {x:65,y:60},{x:220,y:25},{x:375,y:0}
+    ],
+    portal:{x:390,y:-30,w:50,h:50},
+    coinsNeeded:10,
+    timeLimit:0
+  },
+
+  // ─── LEVEL 5 — HELL MODE ──────────────────────────────────────────────────
+  {
+    name: '💀 HELL MODE 💀',
+    bg: ['#1a0000','#330000'],
+    gravity: 0.60,
+    playerStart: [25, 505],
+    platforms: [
+      {x:0,   y:530, w:70,  h:10, t:'normal'},
+      {x:100, y:485, w:40,  h:10, t:'crumble'},
+      {x:195, y:440, w:40,  h:10, t:'moving', mx:110, ms:3.0},
+      {x:340, y:395, w:40,  h:10, t:'bouncy'},
+      {x:185, y:345, w:40,  h:10, t:'crumble'},
+      {x:55,  y:295, w:40,  h:10, t:'ice'},
+      {x:190, y:245, w:40,  h:10, t:'moving', mx:130, ms:3.2},
+      {x:355, y:195, w:40,  h:10, t:'crumble'},
+      {x:175, y:145, w:40,  h:10, t:'ice'},
+      {x:40,  y:95,  w:40,  h:10, t:'crumble'},
+      {x:185, y:50,  w:40,  h:10, t:'moving', mx:100, ms:3.5},
+      {x:350, y:15,  w:120, h:10, t:'normal'},
+    ],
+    spikes:[
+      {x:0,y:548,w:480,h:12,floor:true},
+      {x:70,y:518},{x:80,y:518},
+      {x:295,y:518},{x:305,y:518},
+    ],
+    lasers:[
+      {x:0,y:470,w:480,h:8,phase:0,   period:1200,onTime:600, color:'#ff0000'},
+      {x:0,y:420,w:480,h:8,phase:600, period:1200,onTime:600, color:'#ff0000'},
+      {x:0,y:325,w:480,h:8,phase:300, period:1000,onTime:500, color:'#ff0000'},
+      {x:0,y:225,w:480,h:8,phase:150, period:1000,onTime:500, color:'#ff0000'},
+      {x:0,y:125,w:480,h:8,phase:450, period:900, onTime:450, color:'#ff0000'},
+    ],
+    crushers:[
+      {x:95, y0:20,y:20,w:36,h:16,speed:6,range:250,dir:1,rest:0},
+      {x:280,y0:20,y:20,w:36,h:16,speed:7,range:220,dir:1,rest:0},
+      {x:430,y0:20,y:20,w:36,h:16,speed:8,range:200,dir:1,rest:0},
+    ],
+    enemies:[
+      {x:195,y:423,w:22,h:22,vx:2.5,p1:150,p2:230},
+      {x:55, y:278,w:22,h:22,vx:3.0,p1:10, p2:90},
+      {x:195,y:228,w:22,h:22,vx:2.8,p1:145,p2:225},
+      {x:355,y:178,w:22,h:22,vx:3.2,p1:310,p2:390},
+      {x:175,y:128,w:22,h:22,vx:3.5,p1:130,p2:210},
+    ],
+    coins:[
+      {x:28,y:510},{x:120,y:465},{x:230,y:415},
+      {x:365,y:370},{x:210,y:320},{x:75,y:270},
+      {x:215,y:220},{x:380,y:170},{x:200,y:120},
+      {x:60,y:70},{x:210,y:25},{x:380,y:-5}
+    ],
+    portal:{x:395,y:-35,w:50,h:50},
+    coinsNeeded:11,
+    timeLimit:0
+  }
+];
+
+// ─── LEVEL RUNTIME ───────────────────────────────────────────────────────────
+let platforms = [], spikes = [], lasers = [], crushers = [], enemies = [], coins = [], portal = null;
+let crumbleTimers = {};
+let coinsCollected = 0;
+let coinsNeeded = 5;
+let levelTime = 0;
+let now = 0;
+
+function initLevel(idx) {
+  const L = LEVELS[idx];
+  platforms = L.platforms.map((p,i) => ({...p, origX: p.x, id: i,
+    crumbling: false, crumbleT: 0, moved: 0}));
+  spikes = (L.spikes||[]).map(s=>({...s}));
+  lasers = (L.lasers||[]).map(l=>({...l}));
+  crushers = (L.crushers||[]).map(c=>({...c, y: c.y0||20}));
+  enemies = (L.enemies||[]).map(e=>({...e, origX: e.x}));
+  coins = (L.coins||[]).map(c=>({...c, r:9, collected:false, bobT: Math.random()*Math.PI*2}));
+  portal = L.portal ? {...L.portal} : null;
+  coinsCollected = 0;
+  coinsNeeded = L.coinsNeeded || 5;
+  resetPlayer(L.playerStart[0], L.playerStart[1]);
+  particles = [];
+  levelStartTime = Date.now();
+}
+
+// ─── UPDATE ──────────────────────────────────────────────────────────────────
+function update(dt) {
+  if (state !== 'playing') return;
+  now = Date.now() - levelStartTime;
+
+  // gravity override
+  const G = LEVELS[currentLevel].gravity || GRAVITY;
+
+  // player dead anim
+  if (player.dead) {
+    player.deathAnim += dt * 3;
+    updateParticles(dt);
+    return;
+  }
+
+  // input
+  const mvLeft  = keys['ArrowLeft']||keys['a']||keys['A']||mobileLeft;
+  const mvRight = keys['ArrowRight']||keys['d']||keys['D']||mobileRight;
+  const jump    = keys['ArrowUp']||keys['w']||keys['W']||keys[' ']||mobileJump;
+
+  if (mvLeft)  player.vx = -MOVE_SPEED * (player.onGround ? 1 : 0.92);
+  else if (mvRight) player.vx = MOVE_SPEED * (player.onGround ? 1 : 0.92);
+  else player.vx *= 0.78;
+
+  // ice
+  if (player.onIce) {
+    if (mvLeft)  player.vx = Math.max(player.vx - 0.4, -MOVE_SPEED);
+    else if (mvRight) player.vx = Math.min(player.vx + 0.4, MOVE_SPEED);
+    else player.vx *= 0.97;
+    player.onIce = false;
+  }
+
+  // jump
+  if (jump && !jumpPressed) {
+    if (player.onGround || player.coyoteTime > 0) {
+      player.vy = JUMP_FORCE;
+      player.jumpCount = 1;
+      player.onGround = false;
+      player.coyoteTime = 0;
+      spawnParticles(player.x+player.w/2, player.y+player.h, '#88aaff', 5);
+    } else if (player.jumpCount < 2) {
+      player.vy = JUMP_FORCE * 0.85;
+      player.jumpCount = 2;
+      spawnParticles(player.x+player.w/2, player.y+player.h/2, '#cc88ff', 6);
+    }
+    jumpPressed = true;
+  }
+  if (!jump) jumpPressed = false;
+
+  player.coyoteTime = Math.max(0, player.coyoteTime - dt*60);
+
+  // gravity
+  player.vy += G;
+  player.vy = Math.min(player.vy, 18);
+  player.vx = Math.max(-8, Math.min(8, player.vx));
+
+  player.x += player.vx;
+  player.y += player.vy;
+
+  // wall wrap
+  if (player.x > W) player.x = -player.w;
+  if (player.x + player.w < 0) player.x = W;
+
+  // platform collisions
+  player.onGround = false;
+  const prevOnGround = player.onGround;
+
+  for (let p of platforms) {
+    // move moving platforms
+    if (p.t === 'moving') {
+      p.moved = (p.moved||0) + p.ms * dt * 60;
+      p.x = p.origX + Math.sin(p.moved * 0.04) * p.mx;
+    }
+    // crumble
+    if (p.t === 'crumble' && p.crumbling) {
+      p.crumbleT += dt * 60;
+      if (p.crumbleT > 60) { p.gone = true; continue; }
+    }
+    if (p.gone) continue;
+
+    if (rectOverlap(player.x, player.y, player.w, player.h, p.x, p.y, p.w, p.h)) {
+      // from above
+      const prevBottom = player.y + player.h - player.vy;
+      if (prevBottom <= p.y + 2 && player.vy >= 0) {
+        player.y = p.y - player.h;
+        if (p.t === 'bouncy') {
+          player.vy = JUMP_FORCE * 1.35;
+          spawnParticles(player.x+player.w/2, player.y+player.h, '#44ffaa', 10);
+        } else {
+          player.vy = 0;
+        }
+        player.onGround = true;
+        player.jumpCount = 0;
+        player.coyoteTime = 6;
+        if (p.t === 'ice') player.onIce = true;
+        if (p.t === 'crumble' && !p.crumbling) {
+          p.crumbling = true; p.crumbleT = 0;
+        }
+        // carry on moving platform
+        if (p.t === 'moving') player.x += p.ms * Math.cos(p.moved * 0.04) * p.mx * 0.04;
+      } else {
+        // side
+        if (player.vx > 0) player.x = p.x - player.w;
+        else if (player.vx < 0) player.x = p.x + p.w;
+        player.vx = 0;
+      }
+    }
+  }
+  if (!player.onGround && prevOnGround) player.coyoteTime = 6;
+
+  // spike collision
+  for (let s of spikes) {
+    if (s.floor) {
+      if (player.y + player.h > s.y) killPlayer();
+    } else {
+      const sw=12, sh=14;
+      if (rectOverlap(player.x,player.y,player.w,player.h, s.x-2,s.y,sw,sh)) killPlayer();
+    }
+  }
+
+  // laser collision
+  for (let l of lasers) {
+    if (laserActive(l)) {
+      if (rectOverlap(player.x,player.y,player.w,player.h, l.x,l.y,l.w,l.h)) killPlayer();
+    }
+  }
+
+  // crusher collision
+  for (let c of crushers) {
+    c.y += c.speed * c.dir * dt * 60;
+    if (c.y + c.h > H - 12 || c.y < c.y0) { c.dir *= -1; }
+    if (player.invincible <= 0 && rectOverlap(player.x,player.y,player.w,player.h, c.x,c.y,c.w,c.h)) killPlayer();
+  }
+
+  // enemy collision & patrol
+  for (let e of enemies) {
+    e.x += e.vx;
+    if (e.x < e.p1) { e.x = e.p1; e.vx *= -1; }
+    if (e.x + e.w > e.p2) { e.x = e.p2 - e.w; e.vx *= -1; }
+    if (player.invincible <= 0 && rectOverlap(player.x,player.y,player.w,player.h, e.x,e.y,e.w,e.h)) {
+      // stomp?
+      if (player.vy > 0 && player.y + player.h < e.y + e.h * 0.5 + 6) {
+        e.dead = true; player.vy = JUMP_FORCE * 0.7;
+        score += 50;
+        spawnParticles(e.x+e.w/2, e.y, '#ffcc00', 12);
+      } else {
+        killPlayer();
+      }
+    }
+  }
+  enemies = enemies.filter(e => !e.dead);
+
+  // coin collection
+  coins.forEach(c => {
+    if (!c.collected) {
+      c.bobT += dt * 2;
+      const cy = c.y + Math.sin(c.bobT) * 4;
+      if (dist(player.x+player.w/2, player.y+player.h/2, c.x, cy) < c.r + 12) {
+        c.collected = true;
+        coinsCollected++;
+        score += 10;
+        spawnParticles(c.x, cy, '#ffdd00', 8);
+      }
+    }
+  });
+
+  // portal
+  if (portal && coinsCollected >= coinsNeeded) {
+    if (rectOverlap(player.x,player.y,player.w,player.h, portal.x,portal.y,portal.w,portal.h)) {
+      score += 200;
+      if (currentLevel >= LEVELS.length - 1) {
+        state = 'gameWin';
+      } else {
+        state = 'levelWin';
+      }
+      showOverlay();
+      return;
+    }
+  }
+
+  // fall off bottom
+  if (player.y > H + 50) killPlayer();
+
+  // trail
+  player.trail.push({x: player.x+player.w/2, y: player.y+player.h/2, t:1});
+  if (player.trail.length > 12) player.trail.shift();
+  player.trail.forEach(t => t.t -= 0.09);
+
+  if (player.invincible > 0) player.invincible -= dt * 60;
+
+  updateParticles(dt);
+}
+
+function killPlayer() {
+  if (player.dead || player.invincible > 0) return;
+  player.dead = true;
+  lives--;
+  spawnParticles(player.x+player.w/2, player.y+player.h/2, '#ff4466', 20);
+  setTimeout(() => {
+    if (lives <= 0) {
+      state = 'gameover';
+      showOverlay();
+    } else {
+      initLevel(currentLevel);
+    }
+  }, 900);
+}
+
+function laserActive(l) {
+  return (now + l.phase) % l.period < l.onTime;
+}
+
+function rectOverlap(ax,ay,aw,ah, bx,by,bw,bh) {
+  return ax < bx+bw && ax+aw > bx && ay < by+bh && ay+ah > by;
+}
+
+function dist(x1,y1,x2,y2) {
+  return Math.sqrt((x1-x2)**2+(y1-y2)**2);
+}
+
+// ─── PARTICLES ───────────────────────────────────────────────────────────────
+function spawnParticles(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 1.5 + Math.random() * 3;
+    particles.push({
+      x, y,
+      vx: Math.cos(ang)*spd,
+      vy: Math.sin(ang)*spd - 1,
+      life: 1, color, r: 3+Math.random()*3
+    });
+  }
+}
+
+function updateParticles(dt) {
+  particles.forEach(p => {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.15;
+    p.life -= 0.03 * dt * 60;
+  });
+  particles = particles.filter(p => p.life > 0);
+}
+
+// ─── DRAW ────────────────────────────────────────────────────────────────────
+function draw() {
+  const L = LEVELS[currentLevel] || LEVELS[0];
+  // bg gradient
+  const grad = ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0, L.bg[0]);
+  grad.addColorStop(1, L.bg[1]);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0,0,W,H);
+
+  // stars
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  for (let i=0;i<40;i++) {
+    const sx = (i*73+currentLevel*17)%W;
+    const sy = (i*53+currentLevel*31)%H;
+    ctx.fillRect(sx,sy,1,1);
+  }
+
+  if (state !== 'playing' && state !== 'dead') return;
+
+  // platforms
+  for (let p of platforms) {
+    if (p.gone) continue;
+    let alpha = 1;
+    if (p.t==='crumble' && p.crumbling) alpha = 1 - p.crumbleT/60;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    let col, border, shine;
+    switch(p.t) {
+      case 'normal':  col='#2244aa'; border='#4466dd'; shine='#6688ff'; break;
+      case 'crumble': col='#884422'; border='#cc6633'; shine='#ffaa55'; break;
+      case 'bouncy':  col='#22aa44'; border='#44dd66'; shine='#88ffaa'; break;
+      case 'ice':     col='#226688'; border='#44aacc'; shine='#aaeeff'; break;
+      case 'moving':  col='#6622aa'; border='#9944dd'; shine='#cc88ff'; break;
+      default:        col='#2244aa'; border='#4466dd'; shine='#6688ff';
+    }
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.roundRect(p.x, p.y, p.w, p.h, 4);
+    ctx.fill();
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // shine
+    ctx.fillStyle = shine;
+    ctx.globalAlpha *= 0.3;
+    ctx.fillRect(p.x+4, p.y+2, p.w-8, 3);
+    ctx.restore();
+  }
+
+  // spikes
+  for (let s of spikes) {
+    if (s.floor) {
+      ctx.fillStyle = '#cc1122';
+      ctx.fillRect(s.x, s.y, s.w, s.h);
+    } else {
+      ctx.fillStyle = '#ff3344';
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y+14); ctx.lineTo(s.x+6, s.y); ctx.lineTo(s.x+12, s.y+14);
+      ctx.fill();
+    }
+  }
+
+  // lasers
+  for (let l of lasers) {
+    const active = laserActive(l);
+    const remaining = l.onTime - (now + l.phase) % l.period;
+    const t = active ? remaining/l.onTime : 0;
+    ctx.save();
+    if (active) {
+      ctx.shadowColor = l.color;
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = l.color;
+      ctx.globalAlpha = 0.7 + 0.3 * Math.sin(now*0.01);
+      ctx.fillRect(l.x, l.y, l.w, l.h);
+      // warning flash
+      ctx.globalAlpha = 0.15;
+      ctx.fillRect(l.x, l.y-4, l.w, l.h+8);
+    } else {
+      // warning soon
+      const timeUntil = l.period - (now + l.phase) % l.period;
+      if (timeUntil < 400) {
+        ctx.strokeStyle = '#ff000088';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8,8]);
+        ctx.strokeRect(l.x, l.y, l.w, l.h);
+      }
+    }
+    ctx.restore();
+  }
+
+  // crushers
+  for (let c of crushers) {
+    ctx.save();
+    ctx.fillStyle = '#884400';
+    ctx.shadowColor = '#ff6600';
+    ctx.shadowBlur = 12;
+    ctx.fillRect(c.x, c.y, c.w, c.h);
+    ctx.fillStyle = '#cc6600';
+    ctx.fillRect(c.x+3, c.y+3, c.w-6, 4);
+    // teeth
+    ctx.fillStyle = '#ffaa00';
+    for (let i=0;i<4;i++) ctx.fillRect(c.x+4+i*8, c.y+c.h-4, 6, 5);
+    ctx.restore();
+  }
+
+  // enemies
+  for (let e of enemies) {
+    if (e.dead) continue;
+    const t = now * 0.003;
+    ctx.save();
+    ctx.shadowColor = '#ff4400';
+    ctx.shadowBlur = 10;
+    // body
+    ctx.fillStyle = '#cc2200';
+    ctx.beginPath();
+    ctx.arc(e.x+e.w/2, e.y+e.h/2, e.w/2, 0, Math.PI*2);
+    ctx.fill();
+    // eyes
+    ctx.fillStyle = '#ffff00';
+    ctx.beginPath();
+    ctx.arc(e.x+7, e.y+8, 4, 0, Math.PI*2);
+    ctx.arc(e.x+15, e.y+8, 4, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.arc(e.x+8+(e.vx>0?1:-1), e.y+8, 2, 0, Math.PI*2);
+    ctx.arc(e.x+16+(e.vx>0?1:-1), e.y+8, 2, 0, Math.PI*2);
+    ctx.fill();
+    // spikes on top
+    ctx.fillStyle = '#ff4400';
+    for (let i=0;i<3;i++) {
+      ctx.beginPath();
+      ctx.moveTo(e.x+4+i*7, e.y+4);
+      ctx.lineTo(e.x+7+i*7, e.y-4);
+      ctx.lineTo(e.x+10+i*7, e.y+4);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // coins
+  coins.forEach(c => {
+    if (c.collected) return;
+    const cy = c.y + Math.sin(c.bobT)*4;
+    ctx.save();
+    ctx.shadowColor = '#ffdd00';
+    ctx.shadowBlur = 15;
+    ctx.fillStyle = '#ffcc00';
+    ctx.beginPath();
+    ctx.arc(c.x, cy, c.r, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = '#ffe066';
+    ctx.beginPath();
+    ctx.arc(c.x-2, cy-2, 3, 0, Math.PI*2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffaa00';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  // portal
+  if (portal) {
+    const unlocked = coinsCollected >= coinsNeeded;
+    const t = now * 0.002;
+    ctx.save();
+    if (unlocked) {
+      ctx.shadowColor = '#66aaff';
+      ctx.shadowBlur = 30;
+      // swirl
+      for (let i=0;i<8;i++) {
+        const a = t + i*(Math.PI/4);
+        const r = 18 + Math.sin(t*3+i)*4;
+        ctx.fillStyle = `hsla(${200+i*20},100%,60%,0.6)`;
+        ctx.beginPath();
+        ctx.arc(portal.x+portal.w/2+Math.cos(a)*r, portal.y+portal.h/2+Math.sin(a)*r, 4, 0, Math.PI*2);
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(100,170,255,0.4)';
+      ctx.strokeStyle = '#66aaff';
+    } else {
+      ctx.fillStyle = 'rgba(100,100,100,0.3)';
+      ctx.strokeStyle = '#555577';
+    }
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(portal.x, portal.y, portal.w, portal.h, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = unlocked ? '#aaccff' : '#666688';
+    ctx.font = 'bold 11px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(unlocked ? '🚪EXIT' : `${coinsCollected}/${coinsNeeded}`, portal.x+portal.w/2, portal.y+portal.h/2+4);
+    ctx.restore();
+  }
+
+  // particles
+  particles.forEach(p => {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, p.life);
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 6;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // player trail
+  player.trail.forEach((t,i) => {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0,t.t) * 0.4;
+    const s = 6 * Math.max(0,t.t);
+    ctx.fillStyle = '#4488ff';
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, s, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // player
+  if (!player.dead) {
+    ctx.save();
+    const blink = player.invincible > 0 && Math.floor(player.invincible/4)%2===0;
+    if (!blink) {
+      ctx.shadowColor = '#4488ff';
+      ctx.shadowBlur = 18;
+      // body
+      const pg = ctx.createRadialGradient(
+        player.x+player.w/2, player.y+player.h/2, 2,
+        player.x+player.w/2, player.y+player.h/2, player.w
+      );
+      pg.addColorStop(0,'#88ccff');
+      pg.addColorStop(1,'#2255cc');
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.roundRect(player.x, player.y, player.w, player.h, 6);
+      ctx.fill();
+      // eyes
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(player.x+8, player.y+8, 5, 0, Math.PI*2);
+      ctx.arc(player.x+18, player.y+8, 5, 0, Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle = '#0033cc';
+      const ex = player.vx > 0 ? 1 : player.vx < 0 ? -1 : 0;
+      ctx.beginPath();
+      ctx.arc(player.x+9+ex, player.y+8, 2.5, 0, Math.PI*2);
+      ctx.arc(player.x+19+ex, player.y+8, 2.5, 0, Math.PI*2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else {
+    // death explosion
+    ctx.save();
+    const r = player.deathAnim * 30;
+    const grd = ctx.createRadialGradient(player.x+player.w/2, player.y+player.h/2, 0,
+      player.x+player.w/2, player.y+player.h/2, r);
+    grd.addColorStop(0,'rgba(255,200,0,0.8)');
+    grd.addColorStop(1,'rgba(255,0,0,0)');
+    ctx.fillStyle = grd;
+    ctx.beginPath();
+    ctx.arc(player.x+player.w/2, player.y+player.h/2, r, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// ─── HUD ─────────────────────────────────────────────────────────────────────
+function updateHUD() {
+  document.getElementById('levelDisplay').textContent = `LV ${currentLevel+1}: ${LEVELS[currentLevel]?.name||''}`;
+  document.getElementById('scoreDisplay').textContent = `${score}`;
+  const h = '❤️'.repeat(lives) + '🖤'.repeat(Math.max(0,3-lives));
+  document.getElementById('livesDisplay').textContent = h;
+}
+
+// ─── OVERLAY ─────────────────────────────────────────────────────────────────
+function showOverlay() {
+  const ov = document.getElementById('overlay');
+  const btn = document.getElementById('startBtn');
+  ov.style.display = 'flex';
+
+  if (state === 'levelWin') {
+    ov.innerHTML = `
+      <h1>LEVEL<br>CLEAR!</h1>
+      <div class="levelInfo">★ SCORE: ${score}</div>
+      <div class="sub">Coins: ${coinsCollected}/${coinsNeeded}</div>
+      <div class="btn" onclick="nextLevel()">NEXT LEVEL →</div>
+    `;
+  } else if (state === 'gameWin') {
+    ov.innerHTML = `
+      <h1>🏆<br>YOU WIN!</h1>
+      <div class="levelInfo">FINAL SCORE: ${score}</div>
+      <div class="sub">All 5 levels conquered! 💀</div>
+      <div class="btn" onclick="startGame()">PLAY AGAIN</div>
+    `;
+  } else if (state === 'gameover') {
+    ov.innerHTML = `
+      <h1>GAME<br>OVER</h1>
+      <div class="levelInfo">SCORE: ${score}</div>
+      <div class="sub">Level ${currentLevel+1} — Try again!</div>
+      <div class="btn" onclick="startGame()">RETRY</div>
+    `;
+  }
+}
+
+function hideOverlay() {
+  document.getElementById('overlay').style.display = 'none';
+}
+
+// ─── GAME CONTROL ────────────────────────────────────────────────────────────
+function startGame() {
+  score = 0; lives = 3; currentLevel = 0;
+  initLevel(0);
+  state = 'playing';
+  hideOverlay();
+}
+
+function nextLevel() {
+  currentLevel++;
+  initLevel(currentLevel);
+  state = 'playing';
+  hideOverlay();
+}
+
+// ─── MAIN LOOP ───────────────────────────────────────────────────────────────
+let lastTime = 0;
+function loop(ts) {
+  const dt = Math.min((ts - lastTime) / 16.67, 3);
+  lastTime = ts;
+  update(dt);
+  draw();
+  updateHUD();
+  animFrame = requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// ─── INPUT ───────────────────────────────────────────────────────────────────
+document.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if ([' ','ArrowUp','ArrowDown'].includes(e.key)) e.preventDefault();
+});
+document.addEventListener('keyup', e => { keys[e.key] = false; });
+
+// mobile
+const leftBtn  = document.getElementById('leftBtn');
+const rightBtn = document.getElementById('rightBtn');
+const jumpBtn  = document.getElementById('jumpBtn');
+
+function setupTouch(el, setFn) {
+  el.addEventListener('touchstart', e => { e.preventDefault(); setFn(true); }, {passive:false});
+  el.addEventListener('touchend',   e => { e.preventDefault(); setFn(false); }, {passive:false});
+  el.addEventListener('touchcancel',e => { e.preventDefault(); setFn(false); }, {passive:false});
+}
+setupTouch(leftBtn,  v => mobileLeft = v);
+setupTouch(rightBtn, v => mobileRight = v);
+setupTouch(jumpBtn,  v => mobileJump = v);
+</script>
+</body>
+</html>
